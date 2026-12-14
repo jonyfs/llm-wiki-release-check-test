@@ -1,0 +1,55 @@
+name: unit-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run that is still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.9 is the oldest supported version; 3.13 is the newest tested.
+        # setup-python has no 3.9 build for the Ubuntu image behind ubuntu-latest, so that leg stays on 24.04.
+        include:
+          - { os: ubuntu-24.04, python: "3.9" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.9" }
+          - { os: macos-latest, python: "3.13" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # The installer tests require shellcheck when CI is set. Ubuntu runners include it; macOS runners may not.
+      - name: Install shellcheck on macOS
+        if: runner.os == 'macOS'
+        run: command -v shellcheck || brew install shellcheck
+      # One test runs the line bootstrap.sh writes for fish in fish itself.
+      - name: Install fish on Linux
+        if: runner.os == 'Linux'
+        # A third-party apt repository on the runner can be down. The update
+        # may fail for it; the install below still fails the job if fish is missing.
+        run: command -v fish || { sudo apt-get update -q || true; sudo apt-get install -y -q fish; }
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -t .
+      - name: Lint the wiki
+        run: python3 scripts/lint.py
+      - name: Check that source pages match their raw files
+        run: python3 scripts/refresh.py --check
+      - name: Check that the agent copies match their sources
+        run: python3 scripts/sync_agent_files.py --check
+      # The template's site serves github-pages/llms-full.txt, built by this script. Notebooks do not have the script,
+      # so the step is skipped there.
+      - name: Check that github-pages/llms-full.txt is up to date
+        if: hashFiles('scripts/build_llms_full.py') != ''
+        run: python3 scripts/build_llms_full.py --check
